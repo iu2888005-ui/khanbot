@@ -1,3 +1,4 @@
-
+requests
+playwright 
 playwright==1.49.1
 requests==2.32.3
