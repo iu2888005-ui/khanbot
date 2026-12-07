@@ -1,55 +1,41 @@
-name: Goethe Booking Checker
+name: Goethe A1 Pakistan Exam Monitor
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - jan.py
-      - .github/workflows/jan.yml
-
-  workflow_dispatch:
-
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/15 * * * *"   # په اتوماتيک ډول هر ۱۵ دقیقې وروسته چالانېږي
+  workflow_dispatch:          # د لاسي چالانولو تڼۍ
 
 permissions:
   contents: write
 
-concurrency:
-  group: goethe-booking-check
-  cancel-in-progress: false
-
 jobs:
-  check-booking:
+  monitor:
     runs-on: ubuntu-latest
-
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Python
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
 
-      - name: Install packages
+      - name: Install dependencies
         run: |
-          pip install requests playwright
-          playwright install --with-deps chromium
+          pip install -r requirements.txt
+          python -m playwright install chromium
 
-      - name: Run checker
+      - name: Run Goethe A1 check
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-        run: python jan.py
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        run: python check_goethe.py
 
-      - name: Save notification history
+      - name: Save alert state if updated
         run: |
-          git config user.name "Goethe Bot"
-          git config user.email "bot@users.noreply.github.com"
-          git add sent.json
-          git diff --cached --quiet || (
-            git commit -m "Save booking history"
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .last_alert_hash
+            git commit -m "Update alert state"
             git push
-          ) 
+          fi 
