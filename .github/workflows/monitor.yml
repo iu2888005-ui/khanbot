@@ -1,48 +1,41 @@
-name: Goethe Booking Checker
+name: Goethe A1 Pakistan Exam Monitor
 
 on:
-workflow_dispatch:
-schedule:
-- cron: "*/10 * * * *"
+  schedule:
+    - cron: "*/15 * * * *"   # په اتوماتيک ډول هر ۱۵ دقیقې وروسته چالانېږي
+  workflow_dispatch:          # د لاسي چالانولو تڼۍ
 
 permissions:
-contents: write
-
-concurrency:
-group: goethe-booking-check
-cancel-in-progress: false
+  contents: write
 
 jobs:
-check-booking:
-runs-on: ubuntu-latest
+  monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-steps:  
-  - name: Checkout  
-    uses: actions/checkout@v4  
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
-  - name: Setup Python  
-    uses: actions/setup-python@v5  
-    with:  
-      python-version: "3.11"  
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          python -m playwright install chromium
 
-  - name: Install packages  
-    run: |  
-      pip install requests playwright  
-      playwright install --with-deps chromium  
+      - name: Run Goethe A1 check
+        env:
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        run: python check_goethe.py
 
-  - name: Run booking checker  
-    env:  
-      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}  
-      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}  
-    run: python jan.py  
-
-  - name: Save notification history  
-    run: |  
-      git config user.name "Goethe Bot"  
-      git config user.email "bot@users.noreply.github.com"  
-      git add sent.json  
-      git diff --cached --quiet || (  
-        git commit -m "Save booking notification history"  
-        git push  
-      )
-
+      - name: Save alert state if updated
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .last_alert_hash
+            git commit -m "Update alert state"
+            git push
+          fi 
