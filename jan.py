@@ -1,206 +1,152 @@
 import os
 import re
-import json
+import time
+import hashlib
 import requests
-from playwright.sync_api import sync_playwright, TimeoutError as PlaywrightTimeout
+from playwright.sync_api import sync_playwright
 
-TOKEN = os.environ["8688494134:AAEFObEX1p4syZwUBPVe-iG5GXkWDj311CA"]
-CHAT_ID = os.environ["8295417969"]
+URL = "https://www.goethe.de/ins/pk/en/spr/prf/gzsd1.cfm"
+CITIES = ["Karachi", "Lahore", "Islamabad"]
+KEYWORDS = ["book now", "book", "register", "anmeldung", "available", "registration open"]
+STATE_FILE = ".last_alert_hash"
 
-EXAMS = {
-    "A1": "https://www.goethe.de/ins/in/en/spr/prf/gzsd1.cfm",
-    "B1": "https://www.goethe.de/ins/in/en/spr/prf/gzb1.cfm",
-}
+# ستاسو د تلګرام معلومات (که په GitHub Secrets کې نه وي، له دې ځایه یې اخلي)
+BOT_TOKEN = os.environ.get("8688494134:AAEFObEX1p4syZwUBPVe-iG5GXkWDj311CA ") or "8688494134:AAEFObEX1p4syZwUBPVe-iG5GXkWDj311CA"
+CHAT_ID = os.environ.get("8295417969 ") or "8295417969"
 
-STATE_FILE = "sent.json"
 
-def telegram(message):
-    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
-    response = requests.post(
-        url,
-        data={
-            "chat_id": CHAT_ID,
-            "text": message,
-            "disable_web_page_preview": False
-        },
-        timeout=30
+def send_telegram(message: str) -> None:
+    api_url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+    try:
+        resp = requests.post(
+            api_url,
+            json={"chat_id": CHAT_ID, "text": message, "disable_web_page_preview": False},
+            timeout=20,
+        )
+        resp.raise_for_status()
+        print("پیغام تلګرام ته ولیږل شو.")
+    except Exception as e:
+        print(f"تلګرام ته د لیږلو تېروتنه: {e}")
+
+
+def load_last_hash() -> str:
+    if os.path.exists(STATE_FILE):
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    return ""
+
+
+def save_last_hash(digest: str) -> None:
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        f.write(digest)
+
+
+def check_once(page) -> bool:
+    page.goto(URL, wait_until="networkidle")
+    page.wait_for_timeout(4000)
+
+    body_text = page.inner_text("body")
+    lines = [line.strip() for line in body_text.splitlines() if line.strip()]
+
+    interactive_items = page.eval_on_selector_all(
+        "a, button, input[type='submit'], [role='button']",
+        """els => els.map(el => ({
+            text: (el.innerText || el.value || el.getAttribute('aria-label') || '').trim(),
+            href: el.href || ''
+        }))""",
     )
-    response.raise_for_status()
 
-def load_state():
-    try:
-        with open(STATE_FILE, "r") as f:
-            return json.load(f)
-    except Exception:
-        return {"sent": []}
+    matched_cities = []
+    matched_signals = []
+    booking_links = []
 
-def save_state(state):
-    with open(STATE_FILE, "w") as f:
-        json.dump(state, f, indent=2)
+    for city in CITIES:
+        city_lines = [ln for ln in lines if re.search(rf"\b{re.escape(city)}\b", ln, re.I)]
+        relevant_lines = [
+            ln for ln in city_lines
+            if "course" not in ln.lower() and "kurs" not in ln.lower()
+        ]
+        if relevant_lines:
+            matched_cities.append(city)
+            for ln in relevant_lines:
+                low = ln.lower()
+                if any(kw in low for kw in KEYWORDS):
+                    matched_signals.append(f"{city}: {ln}")
 
-def find_booking(browser, level, exam_url):
-    context = browser.new_context()
-    page = context.new_page()
+    for item in interactive_items:
+        t_low = item["text"].lower()
+        h_low = item["href"].lower()
+        if any(kw in t_low for kw in KEYWORDS) or "anmeldung" in h_low or "book" in h_low or "register" in h_low:
+            if item["text"]:
+                matched_signals.append(f"Button/Link: {item['text']}")
+            if item["href"] and item["href"].startswith("http"):
+                booking_links.append(item["href"])
 
-    try:
-        response = page.goto(
-            exam_url,
-            wait_until="domcontentloaded",
-            timeout=60000
-        )
+    if not matched_signals and not booking_links:
+        print("تر اوسه د A1 نوم لیکنې فعاله تڼۍ یا نښه ونه موندل شوه.")
+        return False
 
-        page.wait_for_timeout(5000)
+    unique_signals = sorted(set(matched_signals))
+    unique_links = sorted(set(booking_links))
+    direct_link = unique_links[0] if unique_links else URL
 
-        if response and response.status >= 400:
-            print(level, "Exam page HTTP error:", response.status)
-            return None
+    cities_str = ", ".join(sorted(set(matched_cities))) if matched_cities else "Karachi / Lahore / Islamabad (Check Page)"
+    details_str = " | ".join(unique_signals[:5]) if unique_signals else "Booking indicator detected"
 
-        # یوازې د Book / Booking تڼۍ ولټوه
-        links = page.locator("a").filter(
-            has_text=re.compile(
-                r"book your exam date|book exam|book now|booking|register for exam",
-                re.I
-            )
-        )
+    fingerprint_source = f"{cities_str}||{details_str}||{direct_link}"
+    current_hash = hashlib.sha256(fingerprint_source.encode("utf-8")).hexdigest()
 
-        count = links.count()
-        print(level, "Possible booking buttons:", count)
+    if current_hash == load_last_hash():
+        print("دا خبرتیا مخکې لیږل شوې ده؛ بدلون نشته.")
+        return True
 
-        for i in range(count):
-            button = links.nth(i)
+    alert_message = (
+        "🚨 GOETHE A1 EXAM BOOKING AVAILABLE!\n\n"
+        "Exam: Goethe-Zertifikat A1\n"
+        "Country: Pakistan\n"
+        f"City: {cities_str}\n"
+        f"Exam Date: Check Official Link ({details_str})\n"
+        "Registration Status: OPEN\n"
+        "Available Seats: Confirm on official page\n\n"
+        "DIRECT BOOKING LINK:\n"
+        f"{direct_link}\n\n"
+        "ACTION REQUIRED:\n"
+        "Open the booking link immediately and register for your A1 examination."
+    )
 
-            try:
-                if not button.is_visible():
-                    continue
+    send_telegram(alert_message)
+    save_last_hash(current_hash)
+    return True
 
-                old_url = page.url
-                href = button.get_attribute("href") or ""
 
-                print(level, "Clicking booking button...")
-
-                destination = page
-
-                # تڼۍ کېکاږه او نوې پاڼه ونیسه
-                try:
-                    with context.expect_page(timeout=10000) as new_page:
-                        button.click(timeout=15000)
-
-                    destination = new_page.value
-
-                except PlaywrightTimeout:
-                    # کېدای شي هماغه ټب کې پاڼه بدله شوې وي
-                    destination = page
-
-                try:
-                    destination.wait_for_load_state(
-                        "domcontentloaded",
-                        timeout=30000
-                    )
-                except Exception:
-                    pass
-
-                destination.wait_for_timeout(4000)
-                final_url = destination.url
-
-                # که په هماغه ټب کې نه وي خلاص شوی،
-                # د تڼۍ اصلي href په نوي ټب کې وازمویه
-                if final_url == old_url and href:
-                    from urllib.parse import urljoin
-                    direct_href = urljoin(old_url, href)
-
-                    if direct_href.startswith("https://"):
-                        fallback = context.new_page()
-                        fallback.goto(
-                            direct_href,
-                            wait_until="domcontentloaded",
-                            timeout=30000
-                        )
-                        fallback.wait_for_timeout(3000)
-                        final_url = fallback.url
-                        destination = fallback
-
-                if not final_url.startswith("https://"):
-                    continue
-
-                if final_url == exam_url or final_url == old_url:
-                    continue
-
-                body = destination.locator("body").inner_text().lower()
-
-                # د تېروتنې پاڼه مه استوه
-                error_words = [
-                    "internal server error",
-                    "access denied",
-                    "page not found",
-                    "temporarily unavailable"
-                ]
-
-                if any(word in body for word in error_words):
-                    print(level, "Booking page returned an error.")
-                    continue
-
-                # د بکینګ پاڼې د محتوا لومړنی تایید
-                booking_words = [
-                    "booking", "registration", "register",
-                    "exam date", "select date", "available dates",
-                    "appointment", "candidate", "checkout"
-                ]
-
-                url_and_body = final_url.lower() + " " + body
-
-                if any(word in url_and_body for word in booking_words):
-                    return final_url
-
-                print(level, "Destination not verified as booking page.")
-
-            except Exception as error:
-                print(level, "Button error:", error)
-
-        return None
-
-    except Exception as error:
-        print(level, "Page error:", error)
-        return None
-
-    finally:
-        context.close()
-
-def main():
-    state = load_state()
+def main() -> None:
+    # که لومړی ځل په لاسي ډول چالان شي، یو د ازموینې پیغام درته لیږي
+    if os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch":
+        send_telegram("✅ د ګویته A1 څارونکی سیسټم په بریالیتوب فعال شو! اوس هره شېبه پاڼه څاري.")
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
+        context = browser.new_context(
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+        )
+        page = context.new_page()
+        page.set_default_timeout(45000)
 
-        try:
-            for level, exam_url in EXAMS.items():
-                print("Checking", level)
+        # په هر ۱۵ دقیقو کې دننه ۶ ځله (هر ۲ دقیقې وروسته) پاڼه ګوري ترڅو دوامداره وي
+        for attempt in range(6):
+            try:
+                print(f"کتنه شمېره {attempt + 1}...")
+                found = check_once(page)
+                if found:
+                    break
+            except Exception as e:
+                print(f"تېروتنه (بیا هڅه به وشي): {e}")
 
-                link = find_booking(browser, level, exam_url)
+            if attempt < 5:
+                time.sleep(120)  # ۲ دقیقې انتظار
 
-                if not link:
-                    print(level, "No verified booking page.")
-                    continue
+        browser.close()
 
-                if link in state["sent"]:
-                    print("Already notified:", link)
-                    continue
-
-                telegram(
-                    "🚨 Goethe India Booking Page Found!\n\n"
-                    f"📘 Level: {level}\n"
-                    "🌍 Country: India\n\n"
-                    "👇 د خلاصې شوې بکینګ پاڼې لینک:\n"
-                    f"{link}\n\n"
-                    "په براوزر کې یې خلاص کړه او خپله ثبت‌نام بشپړه کړه."
-                )
-
-                state["sent"].append(link)
-                save_state(state)
-
-                print("Booking link sent to Telegram.")
-
-        finally:
-            browser.close()
 
 if __name__ == "__main__":
     main() 
