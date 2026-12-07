@@ -1,29 +1,19 @@
-
-name: Goethe India Kolkata A1 Exam Monitor
+name: Goethe A1 Pakistan Exam Monitor
 
 on:
   schedule:
-    - cron: "*/15 * * * *"
-
-  workflow_dispatch:
+    - cron: "*/15 * * * *"   # په اتوماتيک ډول هر ۱۵ دقیقې وروسته چالانېږي
+  workflow_dispatch:          # د لاسي چالانولو تڼۍ
 
 permissions:
   contents: write
 
-concurrency:
-  group: goethe-india-kolkata-a1
-  cancel-in-progress: false
-
 jobs:
   monitor:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          persist-credentials: true
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -32,28 +22,20 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip
           pip install -r requirements.txt
-          python -m playwright install --with-deps chromium
+          python -m playwright install chromium
 
-      - name: Run Goethe India Kolkata A1 check
+      - name: Run Goethe A1 check
         env:
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
-          PYTHONUNBUFFERED: "1"
-        run: |
-          python check_goethe.py
+        run: python check_goethe.py
 
       - name: Save alert state if updated
-        if: always()
         run: |
-          if [ -f .last_alert_hash ]; then
+          if [ -n "$(git status --porcelain)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add .last_alert_hash
-            if ! git diff --cached --quiet; then
-              git commit -m "Update Goethe alert state"
-              git push
-            fi
-          fi
+            git commit -m "Update alert state"
+            git push
+          fi 
