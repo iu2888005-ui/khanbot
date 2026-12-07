@@ -1,23 +1,23 @@
-name: Goethe Kolkata A1 Checker
+
+name: Goethe India Kolkata A1 Exam Monitor
 
 on:
-  workflow_dispatch:
-
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "*/15 * * * *"
+
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: goethe-kolkata-a1
+  group: goethe-india-kolkata-a1
   cancel-in-progress: false
 
 jobs:
-  check:
-    name: Check Goethe A1 Booking
+  monitor:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
@@ -25,36 +25,35 @@ jobs:
         with:
           persist-credentials: true
 
-      - name: Setup Python
+      - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
-          cache: "pip"
+          python-version: "3.11"
 
-      - name: Install Python packages
+      - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install requests playwright
-
-      - name: Install Chromium
-        run: |
+          pip install -r requirements.txt
           python -m playwright install --with-deps chromium
 
-      - name: Run Goethe checker
+      - name: Run Goethe India Kolkata A1 check
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
           PYTHONUNBUFFERED: "1"
         run: |
-          python jan.py
+          python check_goethe.py
 
-      - name: Save notification state
+      - name: Save alert state if updated
         if: always()
         run: |
-          if [ -f sent.json ]; then
+          if [ -f .last_alert_hash ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add sent.json
-            git diff --cached --quiet || git commit -m "Update booking state"
-            git push
-          fi 
+            git add .last_alert_hash
+            if ! git diff --cached --quiet; then
+              git commit -m "Update Goethe alert state"
+              git push
+            fi
+          fi
