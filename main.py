@@ -3,8 +3,8 @@ import asyncio
 import requests
 from playwright.async_api import async_playwright
 
-BOT_TOKEN = os.environ["8711596639:AAG-DlcuHqsfkCTTzzNumBqjtTBPWMEbQ1Y "]
-CHAT_ID = os.environ["8295417969"]
+BOT_TOKEN = os.environ["BOT_TOKEN"]
+CHAT_ID = os.environ["CHAT_ID"] 
 
 START_URL = "https://www.goethe.de/ins/in/en/spr/prf/gzsd1.cfm"
 
